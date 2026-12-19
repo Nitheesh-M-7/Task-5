@@ -1,0 +1,488 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Offline First Application</title>
+
+<style>
+* {
+    box-sizing: border-box;
+    font-family: Arial, sans-serif;
+}
+
+body {
+    background: #eef2ff;
+    margin: 0;
+    padding: 20px;
+    color: #1e293b;
+}
+
+.container {
+    max-width: 650px;
+    margin: auto;
+    background: white;
+    padding: 22px;
+    border-radius: 12px;
+    box-shadow: 0 4px 15px #0002;
+}
+
+h1 {
+    text-align: center;
+    color: #2563eb;
+}
+
+input {
+    width: 100%;
+    padding: 12px;
+    margin: 10px 0;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+}
+
+button {
+    padding: 12px 18px;
+    background: #2563eb;
+    color: white;
+    border: none;
+    border-radius: 6px;
+    margin: 5px;
+    cursor: pointer;
+}
+
+.card {
+    background: #eff6ff;
+    padding: 15px;
+    margin-top: 12px;
+    border-radius: 8px;
+}
+
+.status {
+    padding: 12px;
+    text-align: center;
+    background: #dbeafe;
+    border-radius: 8px;
+    margin: 15px 0;
+}
+
+.online {
+    color: green;
+}
+
+.offline {
+    color: red;
+}
+</style>
+</head>
+
+<body>
+
+<div class="container">
+
+<h1>Offline First App</h1>
+
+<p style="text-align:center">
+Offline Storage and Background Synchronization
+</p>
+
+<div class="status" id="networkStatus">
+Checking connection...
+</div>
+
+<h3>Add New Record</h3>
+
+<input type="text" id="title"
+placeholder="Enter record title">
+
+<input type="text" id="description"
+placeholder="Enter description">
+
+<button onclick="addRecord()">Save Record</button>
+
+<button onclick="requestNotification()">
+Enable Notifications
+</button>
+
+<button onclick="syncData()">
+Sync Data
+</button>
+
+<h3>Synchronization Status</h3>
+
+<p>Total Records: <b id="total">0</b></p>
+
+<p>Pending Sync: <b id="pending">0</b></p>
+
+<p id="syncStatus">Waiting for data...</p>
+
+<h3>Saved Records</h3>
+
+<div id="records"></div>
+
+</div>
+
+<script>
+
+// IndexedDB Database
+let db;
+
+const request = indexedDB.open("OfflineDatabase", 1);
+
+request.onupgradeneeded = function(event) {
+
+    db = event.target.result;
+
+    if (!db.objectStoreNames.contains("records")) {
+
+        db.createObjectStore("records", {
+            keyPath: "id",
+            autoIncrement: true
+        });
+
+    }
+
+};
+
+request.onsuccess = function(event) {
+
+    db = event.target.result;
+
+    loadRecords();
+
+    if (navigator.onLine) {
+        syncData();
+    }
+
+};
+
+request.onerror = function() {
+
+    alert("Database opening failed");
+
+};
+
+// Add Record - Offline Storage
+function addRecord() {
+
+    const title =
+        document.getElementById("title").value.trim();
+
+    const description =
+        document.getElementById("description").value.trim();
+
+    if (!title || !description) {
+
+        alert("Please enter all details");
+
+        return;
+    }
+
+    const transaction =
+        db.transaction("records", "readwrite");
+
+    const store =
+        transaction.objectStore("records");
+
+    store.add({
+
+        title: title,
+
+        description: description,
+
+        synced: false,
+
+        createdAt: new Date().toISOString()
+
+    });
+
+    transaction.oncomplete = function() {
+
+        document.getElementById("title").value = "";
+
+        document.getElementById("description").value = "";
+
+        loadRecords();
+
+        notify("Record saved locally!");
+
+    };
+
+}
+
+// Load Records
+function loadRecords() {
+
+    if (!db) return;
+
+    const transaction =
+        db.transaction("records", "readonly");
+
+    const store =
+        transaction.objectStore("records");
+
+    const request = store.getAll();
+
+    request.onsuccess = function() {
+
+        const data = request.result;
+
+        displayRecords(data);
+
+        document.getElementById("total").innerText =
+            data.length;
+
+        document.getElementById("pending").innerText =
+            data.filter(r => !r.synced).length;
+
+    };
+
+}
+
+// Display Records
+function displayRecords(data) {
+
+    const container =
+        document.getElementById("records");
+
+    container.innerHTML = "";
+
+    if (data.length === 0) {
+
+        container.innerHTML = "No records available.";
+
+        return;
+    }
+
+    data.forEach(record => {
+
+        const card = document.createElement("div");
+
+        card.className = "card";
+
+        const heading = document.createElement("h3");
+
+        heading.textContent = record.title;
+
+        const description = document.createElement("p");
+
+        description.textContent = record.description;
+
+        const status = document.createElement("p");
+
+        status.textContent = record.synced
+            ? "Status: Synced"
+            : "Status: Pending Sync";
+
+        card.append(heading, description, status);
+
+        container.appendChild(card);
+
+    });
+
+}
+
+// Internet Connection Status
+function updateNetworkStatus() {
+
+    const element =
+        document.getElementById("networkStatus");
+
+    if (navigator.onLine) {
+
+        element.innerText = "Internet Connected";
+
+        element.className = "status online";
+
+    } else {
+
+        element.innerText = "Offline Mode";
+
+        element.className = "status offline";
+
+    }
+
+}
+
+window.addEventListener("online", function() {
+
+    updateNetworkStatus();
+
+    notify("Internet restored. Starting sync...");
+
+    syncData();
+
+});
+
+window.addEventListener("offline", function() {
+
+    updateNetworkStatus();
+
+    notify("Offline mode activated");
+
+});
+
+// Background Data Synchronization
+async function syncData() {
+
+    if (!db) return;
+
+    if (!navigator.onLine) {
+
+        document.getElementById("syncStatus")
+        .innerText = "Offline: Sync waiting";
+
+        return;
+    }
+
+    document.getElementById("syncStatus")
+    .innerText = "Synchronizing data...";
+
+    const transaction =
+        db.transaction("records", "readonly");
+
+    const store =
+        transaction.objectStore("records");
+
+    const getRequest = store.getAll();
+
+    getRequest.onsuccess = async function() {
+
+        const pendingRecords =
+            getRequest.result.filter(r => !r.synced);
+
+        for (const record of pendingRecords) {
+
+            if (!navigator.onLine) break;
+
+            try {
+
+                // Replace with your real backend API
+                const response = await fetch(
+                    "https://jsonplaceholder.typicode.com/posts",
+                    {
+                        method: "POST",
+
+                        headers: {
+                            "Content-Type": "application/json"
+                        },
+
+                        body: JSON.stringify({
+                            title: record.title,
+                            body: record.description,
+                            userId: 1
+                        })
+                    }
+                );
+
+                if (!response.ok) {
+                    throw new Error("Sync failed");
+                }
+
+                // Mark record as synced
+                await updateRecord(record.id);
+
+            } catch (error) {
+
+                console.log("Sync error:", error);
+
+                break;
+
+            }
+
+        }
+
+        loadRecords();
+
+        document.getElementById("syncStatus")
+        .innerText = "Synchronization completed";
+
+        notify("Synchronization process finished");
+
+    };
+
+}
+
+// Update Sync Status
+function updateRecord(id) {
+
+    return new Promise((resolve, reject) => {
+
+        const transaction =
+            db.transaction("records", "readwrite");
+
+        const store =
+            transaction.objectStore("records");
+
+        const request = store.get(id);
+
+        request.onsuccess = function() {
+
+            const record = request.result;
+
+            if (record) {
+
+                record.synced = true;
+
+                store.put(record);
+
+            }
+
+        };
+
+        transaction.oncomplete = resolve;
+
+        transaction.onerror = reject;
+
+    });
+
+}
+
+// Notification Permission
+async function requestNotification() {
+
+    if (!("Notification" in window)) {
+
+        alert("Notifications are not supported");
+
+        return;
+    }
+
+    const permission =
+        await Notification.requestPermission();
+
+    if (permission === "granted") {
+
+        notify("Notifications enabled!");
+
+    } else {
+
+        alert("Notification permission not granted");
+
+    }
+
+}
+
+// Send Notification
+function notify(message) {
+
+    if ("Notification" in window &&
+        Notification.permission === "granted") {
+
+        new Notification("Offline First App", {
+            body: message
+        });
+
+    }
+
+    console.log(message);
+
+}
+
+// Initial Setup
+updateNetworkStatus();
+
+</script>
+
+</body>
+</html>
